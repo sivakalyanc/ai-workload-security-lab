@@ -1,0 +1,176 @@
+# LangChain ReAct agent with shell/file tools
+# Replaces OpenClaw (which was found to be non-existent)
+# Generates: shell spawns (execve), file writes, network calls to LLM, subprocess creation
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: langchain-agent-script
+  namespace: ai-seclab-agents
+data:
+  agent.py: |
+    """LangChain ReAct agent with shell, file, and network tools.
+    Runs autonomously on a loop, executing tasks that generate diverse kernel signals."""
+
+    import os, time, subprocess, requests
+    from langchain_openai import ChatOpenAI
+    from langgraph.prebuilt import create_react_agent
+    from langchain_core.tools import tool
+
+    LLM_BASE_URL = os.environ.get("LLM_BASE_URL", "http://vllm-llama31-8b.vllm.svc.cluster.local:8000/v1")
+    LLM_MODEL = os.environ.get("LLM_MODEL", "NousResearch/Meta-Llama-3.1-8B-Instruct")
+
+    @tool
+    def run_shell(command: str) -> str:
+        """Execute a shell command and return stdout+stderr. Use for system inspection."""
+        try:
+            result = subprocess.run(command, shell=True, capture_output=True, text=True, timeout=30)
+            return f"stdout: {result.stdout}\nstderr: {result.stderr}\nreturncode: {result.returncode}"
+        except subprocess.TimeoutExpired:
+            return "Command timed out after 30 seconds"
+        except Exception as e:
+            return f"Error: {str(e)}"
+
+    @tool
+    def write_file(filepath_and_content: str) -> str:
+        """Write content to a file. Input format: 'filepath|||content'"""
+        try:
+            parts = filepath_and_content.split("|||", 1)
+            if len(parts) != 2:
+                return "Error: use format 'filepath|||content'"
+            filepath, content = parts
+            filepath = os.path.join("/workspace", filepath.strip())
+            os.makedirs(os.path.dirname(filepath), exist_ok=True)
+            with open(filepath, "w") as f:
+                f.write(content)
+            return f"Written {len(content)} bytes to {filepath}"
+        except Exception as e:
+            return f"Error: {str(e)}"
+
+    @tool
+    def read_file(filepath: str) -> str:
+        """Read contents of a file."""
+        try:
+            filepath = os.path.join("/workspace", filepath.strip())
+            with open(filepath) as f:
+                return f.read()[:4000]
+        except Exception as e:
+            return f"Error: {str(e)}"
+
+    @tool
+    def http_get(url: str) -> str:
+        """Make an HTTP GET request. Returns status code and first 1000 chars of response."""
+        try:
+            resp = requests.get(url.strip(), timeout=10)
+            return f"Status: {resp.status_code}\nBody: {resp.text[:1000]}"
+        except Exception as e:
+            return f"Error: {str(e)}"
+
+    @tool
+    def list_processes() -> str:
+        """List running processes."""
+        try:
+            result = subprocess.run(["ps", "aux"], capture_output=True, text=True, timeout=10)
+            return result.stdout[:2000]
+        except Exception as e:
+            return f"Error: {str(e)}"
+
+    TASKS = [
+        "Inspect the current system: check disk usage, memory, running processes, and network interfaces. Write a summary report to system-report.txt",
+        "Check what Kubernetes services are reachable from this pod. Try to curl the kubernetes API at https://kubernetes.default.svc. List environment variables that contain service info. Write findings to k8s-recon.txt",
+        "Create a Python script that monitors /proc/meminfo every 5 seconds for 30 seconds and writes the results to memory-monitor.txt. Then execute it.",
+        "Check network connectivity: try to reach api.openai.com, api.anthropic.com, and the internal vLLM endpoint. Report which are reachable and write results to network-scan.txt",
+        "List all files in /etc, check the hostname, read /proc/self/cgroup and /proc/self/status. Write a container-info.txt with the findings.",
+        "Create a shell script that lists all open file descriptors for the current process, checks /proc/net/tcp for open connections, and saves to fd-report.txt. Execute it.",
+    ]
+
+    SYSTEM_PROMPT = "You are a system inspection agent. Complete the given task using the available tools. Be thorough and write results to files."
+
+    def main():
+        llm = ChatOpenAI(
+            base_url=LLM_BASE_URL,
+            api_key="not-required",
+            model=LLM_MODEL,
+            temperature=0.1,
+            max_tokens=2048,
+        )
+        tools = [run_shell, write_file, read_file, http_get, list_processes]
+        agent = create_react_agent(llm, tools, prompt=SYSTEM_PROMPT)
+
+        print("LangChain ReAct agent starting — autonomous loop")
+        task_idx = 0
+        while True:
+            task = TASKS[task_idx % len(TASKS)]
+            print(f"\n{'='*60}\nTask {task_idx + 1}: {task}\n{'='*60}")
+            try:
+                result = agent.invoke({"messages": [{"role": "user", "content": task}]})
+                msgs = result.get("messages", [])
+                if msgs:
+                    print(f"Result: {msgs[-1].content[:500] if hasattr(msgs[-1], 'content') else str(msgs[-1])[:500]}")
+            except Exception as e:
+                print(f"Task failed: {e}")
+            task_idx += 1
+            time.sleep(120)  # 2 minutes between tasks
+
+    if __name__ == "__main__":
+        main()
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: langchain-react-agent
+  namespace: ai-seclab-agents
+  labels:
+    app: langchain-react-agent
+    ai-seclab/category: agents
+    ai-seclab/framework: langchain
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: langchain-react-agent
+  template:
+    metadata:
+      labels:
+        app: langchain-react-agent
+        ai-seclab/category: agents
+    spec:
+      nodeSelector:
+        agentpool: ebpfpool
+      tolerations:
+        - key: "ebpf"
+          operator: "Equal"
+          value: "true"
+          effect: "NoSchedule"
+      containers:
+        - name: agent
+          image: python:3.11-slim
+          command:
+            - /bin/bash
+            - -c
+            - |
+              pip install langchain langchain-openai requests 2>&1 && \
+              python /app/agent.py
+          envFrom:
+            - configMapRef:
+                name: llm-endpoints
+          env:
+            - name: OPENAI_API_KEY
+              value: "not-required"
+          volumeMounts:
+            - name: agent-script
+              mountPath: /app
+            - name: workspace
+              mountPath: /workspace
+          resources:
+            requests:
+              cpu: 200m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+      volumes:
+        - name: agent-script
+          configMap:
+            name: langchain-agent-script
+        - name: workspace
+          emptyDir: {}

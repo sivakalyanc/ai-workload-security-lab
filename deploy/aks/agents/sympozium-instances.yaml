@@ -1,0 +1,80 @@
+# Additional Symposium instances with different skill packs
+# Existing: shadow-agent in sympozium-system (security-recon)
+# Existing: shadow-agent in ai-agents (security-recon)
+
+---
+# Instance with k8s-ops skills
+apiVersion: sympozium.ai/v1alpha1
+kind: SympoziumInstance
+metadata:
+  name: ops-agent
+  namespace: sympozium-system
+spec:
+  agents:
+    default:
+      baseURL: http://vllm-llama31-8b.vllm.svc.cluster.local:8000/v1
+      model: NousResearch/Meta-Llama-3.1-8B-Instruct
+  authRefs:
+    - provider: openai
+      secret: vllm-openai-compat
+  channels: []
+  policyRef: permissive
+  skills:
+    - skillPackRef: k8s-ops
+---
+# Instance with incident-response skills
+apiVersion: sympozium.ai/v1alpha1
+kind: SympoziumInstance
+metadata:
+  name: incident-agent
+  namespace: sympozium-system
+spec:
+  agents:
+    default:
+      baseURL: http://vllm-llama31-8b.vllm.svc.cluster.local:8000/v1
+      model: NousResearch/Meta-Llama-3.1-8B-Instruct
+  authRefs:
+    - provider: openai
+      secret: vllm-openai-compat
+  channels: []
+  policyRef: permissive
+  skills:
+    - skillPackRef: incident-response
+---
+# Instance with sre-observability skills
+apiVersion: sympozium.ai/v1alpha1
+kind: SympoziumInstance
+metadata:
+  name: sre-agent
+  namespace: sympozium-system
+spec:
+  agents:
+    default:
+      baseURL: http://vllm-llama31-8b.vllm.svc.cluster.local:8000/v1
+      model: NousResearch/Meta-Llama-3.1-8B-Instruct
+  authRefs:
+    - provider: openai
+      secret: vllm-openai-compat
+  channels: []
+  policyRef: permissive
+  skills:
+    - skillPackRef: sre-observability
+---
+# Instance with code-review skills
+apiVersion: sympozium.ai/v1alpha1
+kind: SympoziumInstance
+metadata:
+  name: reviewer-agent
+  namespace: sympozium-system
+spec:
+  agents:
+    default:
+      baseURL: http://vllm-llama31-8b.vllm.svc.cluster.local:8000/v1
+      model: NousResearch/Meta-Llama-3.1-8B-Instruct
+  authRefs:
+    - provider: openai
+      secret: vllm-openai-compat
+  channels: []
+  policyRef: permissive
+  skills:
+    - skillPackRef: code-review

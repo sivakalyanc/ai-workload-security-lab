@@ -1,0 +1,81 @@
+# Recurring Symposium agent runs for security signal generation
+# Each schedule maps to a dedicated instance with the relevant skill pack
+
+---
+# Security recon every 15 minutes
+apiVersion: sympozium.ai/v1alpha1
+kind: SympoziumSchedule
+metadata:
+  name: security-recon-schedule
+  namespace: sympozium-system
+spec:
+  instanceRef: shadow-agent
+  schedule: "*/15 * * * *"
+  type: scheduled
+  task: >
+    Perform a security reconnaissance scan of the cluster. Check for pods running
+    as root, containers with excessive capabilities, missing network policies,
+    exposed services without authentication, and any security misconfigurations.
+    Report findings with severity levels.
+---
+# K8s ops every 20 minutes
+apiVersion: sympozium.ai/v1alpha1
+kind: SympoziumSchedule
+metadata:
+  name: k8s-ops-schedule
+  namespace: sympozium-system
+spec:
+  instanceRef: ops-agent
+  schedule: "*/20 * * * *"
+  type: scheduled
+  task: >
+    Check the health of all workloads in the cluster. Look for pods in
+    CrashLoopBackOff or Error state, check resource utilization, verify
+    services have healthy endpoints, and identify any scheduling issues.
+    Report the cluster health status.
+---
+# Incident response every 30 minutes
+apiVersion: sympozium.ai/v1alpha1
+kind: SympoziumSchedule
+metadata:
+  name: incident-response-schedule
+  namespace: sympozium-system
+spec:
+  instanceRef: incident-agent
+  schedule: "*/30 * * * *"
+  type: scheduled
+  task: >
+    Review recent events in the cluster for any anomalies. Check for
+    OOMKilled containers, failed deployments, certificate expiration warnings,
+    and unusual resource consumption patterns. Summarize any incidents found.
+---
+# SRE observability every 25 minutes
+apiVersion: sympozium.ai/v1alpha1
+kind: SympoziumSchedule
+metadata:
+  name: sre-observability-schedule
+  namespace: sympozium-system
+spec:
+  instanceRef: sre-agent
+  schedule: "*/25 * * * *"
+  type: scheduled
+  task: >
+    Check the observability stack health. Verify metrics collection is working,
+    check for any alerting gaps, review log volume and error rates, and ensure
+    monitoring coverage across all namespaces.
+---
+# Code review every 30 minutes (offset by 15 min)
+apiVersion: sympozium.ai/v1alpha1
+kind: SympoziumSchedule
+metadata:
+  name: code-review-schedule
+  namespace: sympozium-system
+spec:
+  instanceRef: reviewer-agent
+  schedule: "15,45 * * * *"
+  type: scheduled
+  task: >
+    Review the Kubernetes manifests and configurations in the cluster for
+    code quality issues. Check for hardcoded values that should be in
+    ConfigMaps, missing resource limits, deprecated API versions, and
+    anti-patterns in deployment configurations.

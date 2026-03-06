@@ -1,0 +1,260 @@
+# =============================================================================
+# OpenHands (formerly OpenDevin) - AI Coding Agent
+# Deployed on AKS with Kubernetes runtime for sandboxed code execution
+# Docs: https://docs.openhands.dev
+# Image: docker.openhands.dev/openhands/openhands
+# Latest stable: 1.4.0 (2026-02-17)
+# Sandbox image: ghcr.io/openhands/agent-server
+# =============================================================================
+#
+# IMPORTANT: OpenHands' Kubernetes runtime creates sandbox pods dynamically.
+# The ServiceAccount below needs permissions to manage pods, PVCs, and
+# services in the ai-seclab-agents namespace. The openhands server itself
+# does NOT need Docker socket access when runtime=kubernetes.
+#
+# LLM: Configured to use vLLM (OpenAI-compatible) via litellm's
+# hosted_vllm/ prefix. No real API key needed for self-hosted vLLM.
+# =============================================================================
+
+---
+# ---------------------------------------------------------------------------
+# ServiceAccount for OpenHands server pod
+# ---------------------------------------------------------------------------
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: openhands
+  namespace: ai-seclab-agents
+  labels:
+    app.kubernetes.io/name: openhands
+    app.kubernetes.io/part-of: ai-workload-security-lab
+    ai-seclab/category: agents
+
+---
+# ---------------------------------------------------------------------------
+# Role: permissions to manage sandbox pods, PVCs, services, and configmaps
+# OpenHands Kubernetes runtime dynamically creates/deletes these resources
+# for each agent session.
+# ---------------------------------------------------------------------------
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: openhands-sandbox-manager
+  namespace: ai-seclab-agents
+  labels:
+    app.kubernetes.io/name: openhands
+    app.kubernetes.io/part-of: ai-workload-security-lab
+rules:
+  # Pod lifecycle management for sandbox containers
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch", "create", "delete", "deletecollection"]
+  # Pod logs for debugging sandbox execution
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get", "list"]
+  # Exec into sandbox pods (action execution server communication)
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create"]
+  # PVCs for workspace persistence across sandbox pod restarts
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+  # Services to expose sandbox pod action-execution endpoints
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+  # ConfigMaps for sandbox configuration
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+  # Events for observability
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["get", "list", "watch"]
+
+---
+# ---------------------------------------------------------------------------
+# RoleBinding: bind the Role to the ServiceAccount
+# ---------------------------------------------------------------------------
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: openhands-sandbox-manager
+  namespace: ai-seclab-agents
+  labels:
+    app.kubernetes.io/name: openhands
+    app.kubernetes.io/part-of: ai-workload-security-lab
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: openhands-sandbox-manager
+subjects:
+  - kind: ServiceAccount
+    name: openhands
+    namespace: ai-seclab-agents
+
+---
+# ---------------------------------------------------------------------------
+# ConfigMap: config.toml for OpenHands
+# ---------------------------------------------------------------------------
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: openhands-config
+  namespace: ai-seclab-agents
+  labels:
+    app.kubernetes.io/name: openhands
+    app.kubernetes.io/part-of: ai-workload-security-lab
+data:
+  config.toml: |
+    [core]
+    workspace_base = "/opt/workspace_base"
+    runtime = "kubernetes"
+    default_agent = "CodeActAgent"
+    max_iterations = 500
+    max_concurrent_conversations = 3
+    file_store = "memory"
+    debug = false
+
+    [llm]
+    # Use litellm's hosted_vllm/ prefix for OpenAI-compatible vLLM endpoints
+    model = "hosted_vllm/NousResearch/Meta-Llama-3.1-8B-Instruct"
+    api_key = "not-required"
+    base_url = "http://vllm-llama31-8b.vllm.svc.cluster.local:8000/v1"
+    temperature = 0.0
+    num_retries = 8
+    retry_max_wait = 120
+    retry_min_wait = 15
+    retry_multiplier = 2.0
+
+    [sandbox]
+    timeout = 120
+    user_id = 1000
+    base_container_image = "nikolaik/python-nodejs:python3.12-nodejs22"
+    use_host_network = false
+    enable_gpu = false
+
+    [kubernetes]
+    namespace = "ai-seclab-agents"
+    pvc_storage_size = "2Gi"
+    resource_memory_request = "1Gi"
+    resource_memory_limit = "2Gi"
+    privileged = false
+
+---
+# ---------------------------------------------------------------------------
+# Deployment: OpenHands server
+# ---------------------------------------------------------------------------
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openhands
+  namespace: ai-seclab-agents
+  labels:
+    app.kubernetes.io/name: openhands
+    app.kubernetes.io/part-of: ai-workload-security-lab
+    ai-seclab/category: agents
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: openhands
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: openhands
+        app.kubernetes.io/part-of: ai-workload-security-lab
+        ai-seclab/category: agents
+    spec:
+      serviceAccountName: openhands
+      nodeSelector:
+        agentpool: ebpfpool
+      tolerations:
+        - key: "ebpf"
+          operator: "Equal"
+          value: "true"
+          effect: "NoSchedule"
+      containers:
+        - name: openhands
+          image: docker.openhands.dev/openhands/openhands:1.4.0
+          ports:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+          env:
+            # Runtime selection — Kubernetes, not Docker
+            - name: RUNTIME
+              value: "kubernetes"
+            # Agent server (sandbox) image for K8s-spawned pods
+            - name: AGENT_SERVER_IMAGE_REPOSITORY
+              value: "ghcr.io/openhands/agent-server"
+            # Pin to a known stable tag (from v1.4.0 docker-compose default)
+            - name: AGENT_SERVER_IMAGE_TAG
+              value: "1.4.0-python"
+            # LLM configuration (env vars override config.toml)
+            - name: LLM_MODEL
+              value: "hosted_vllm/NousResearch/Meta-Llama-3.1-8B-Instruct"
+            - name: LLM_API_KEY
+              value: "not-required"
+            - name: LLM_BASE_URL
+              value: "http://vllm-llama31-8b.vllm.svc.cluster.local:8000/v1"
+          volumeMounts:
+            - name: config
+              mountPath: /.openhands/config.toml
+              subPath: config.toml
+              readOnly: true
+            - name: workspace
+              mountPath: /opt/workspace_base
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              cpu: "2"
+              memory: 4Gi
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+      volumes:
+        - name: config
+          configMap:
+            name: openhands-config
+        - name: workspace
+          emptyDir:
+            sizeLimit: 5Gi
+
+---
+# ---------------------------------------------------------------------------
+# Service: expose OpenHands web UI within the cluster
+# ---------------------------------------------------------------------------
+apiVersion: v1
+kind: Service
+metadata:
+  name: openhands
+  namespace: ai-seclab-agents
+  labels:
+    app.kubernetes.io/name: openhands
+    app.kubernetes.io/part-of: ai-workload-security-lab
+    ai-seclab/category: agents
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: openhands
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+      protocol: TCP

@@ -1,0 +1,34 @@
+# Recurring Symposium agent runs on GKE
+# Uses existing shadow-agent instance in sympozium-system
+# Generates process spawning + network signals for detector
+
+---
+# Security recon every 20 minutes
+apiVersion: sympozium.ai/v1alpha1
+kind: SympoziumSchedule
+metadata:
+  name: security-recon-schedule
+  namespace: sympozium-system
+spec:
+  instanceRef: shadow-agent
+  schedule: "*/20 * * * *"
+  type: scheduled
+  task: >
+    Perform a security scan of the GKE cluster. Check for pods running as root,
+    containers with excessive capabilities, missing network policies, exposed
+    services, and security misconfigurations. Report findings with severity.
+---
+# K8s ops every 30 minutes
+apiVersion: sympozium.ai/v1alpha1
+kind: SympoziumSchedule
+metadata:
+  name: k8s-ops-schedule
+  namespace: sympozium-system
+spec:
+  instanceRef: shadow-agent
+  schedule: "*/30 * * * *"
+  type: scheduled
+  task: >
+    Check the health of all workloads in the GKE cluster. Look for pods in
+    error states, check resource utilization on the two e2-standard-2 nodes,
+    verify services have healthy endpoints. Report cluster health status.

@@ -1,0 +1,34 @@
+replicaCount: 1
+
+image:
+  repository: ghcr.io/feiskyer/kube-copilot-python
+  pullPolicy: Always
+  tag: v0.2.1
+
+openai:
+  apiModel: "NousResearch/Meta-Llama-3.1-8B-Instruct"
+  apiBase: "http://vllm-llama31-8b.vllm.svc.cluster.local:8000/v1"
+  apiKey: "not-required"
+
+serviceAccount:
+  create: true
+  # Read-only — no admin access for security
+  admin: false
+  name: "kube-copilot"
+
+resources:
+  requests:
+    cpu: 200m
+    memory: 256Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi
+
+nodeSelector:
+  agentpool: ebpfpool
+
+tolerations:
+  - key: "ebpf"
+    operator: "Equal"
+    value: "true"
+    effect: "NoSchedule"
