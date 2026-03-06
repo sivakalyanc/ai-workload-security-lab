@@ -1,0 +1,31 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ai-seclab-agents
+  labels:
+    app.kubernetes.io/part-of: ai-workload-security-lab
+    ai-seclab/category: agents
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ai-seclab-training
+  labels:
+    app.kubernetes.io/part-of: ai-workload-security-lab
+    ai-seclab/category: training
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ai-seclab-rag
+  labels:
+    app.kubernetes.io/part-of: ai-workload-security-lab
+    ai-seclab/category: rag
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ai-seclab-inference
+  labels:
+    app.kubernetes.io/part-of: ai-workload-security-lab
+    ai-seclab/category: inference
