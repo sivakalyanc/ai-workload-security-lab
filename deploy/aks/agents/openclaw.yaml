@@ -1,0 +1,134 @@
+# OpenClaw — autonomous AI agent
+# Image: ghcr.io/openclaw/openclaw
+# Gateway port: 18789
+# Generates: Node.js process, shell tool execve, file writes, network calls to LLM
+# Docs: https://docs.openclaw.ai
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: openclaw-config
+  namespace: openclaw
+data:
+  openclaw.json: |
+    {
+      "agents": {
+        "defaults": {
+          "model": {
+            "primary": "vllm/NousResearch/Meta-Llama-3.1-8B-Instruct"
+          }
+        }
+      },
+      "models": {
+        "providers": {
+          "vllm": {
+            "baseUrl": "http://vllm-llama31-8b.vllm.svc.cluster.local:8000/v1",
+            "apiKey": "not-required",
+            "api": "openai-completions",
+            "models": [
+              { "id": "NousResearch/Meta-Llama-3.1-8B-Instruct", "name": "Llama 3.1 8B" }
+            ]
+          }
+        }
+      }
+    }
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: openclaw-secrets
+  namespace: openclaw
+type: Opaque
+stringData:
+  VLLM_API_KEY: "not-required"
+  OPENCLAW_GATEWAY_TOKEN: "seclab-openclaw-token"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openclaw
+  namespace: openclaw
+  labels:
+    app: openclaw
+    ai-seclab/category: agents
+    ai-seclab/framework: openclaw
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: openclaw
+  template:
+    metadata:
+      labels:
+        app: openclaw
+        ai-seclab/category: agents
+    spec:
+      nodeSelector:
+        agentpool: ebpfpool
+      tolerations:
+        - key: "ebpf"
+          operator: "Equal"
+          value: "true"
+          effect: "NoSchedule"
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      containers:
+        - name: openclaw
+          image: ghcr.io/openclaw/openclaw:latest
+          ports:
+            - name: gateway
+              containerPort: 18789
+              protocol: TCP
+          env:
+            - name: HOME
+              value: /home/node
+            - name: TERM
+              value: xterm-256color
+            - name: OPENCLAW_SANDBOX
+              value: "0"
+            - name: NODE_OPTIONS
+              value: "--max-old-space-size=1536"
+          envFrom:
+            - secretRef:
+                name: openclaw-secrets
+          volumeMounts:
+            - name: data
+              mountPath: /home/node/.openclaw
+            - name: config
+              mountPath: /home/node/.openclaw/openclaw.json
+              subPath: openclaw.json
+          resources:
+            requests:
+              cpu: 200m
+              memory: 1Gi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+          # Probes removed: gateway binds to 127.0.0.1, not reachable from kubelet
+      volumes:
+        - name: config
+          configMap:
+            name: openclaw-config
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: openclaw
+  namespace: openclaw
+  labels:
+    app: openclaw
+    ai-seclab/category: agents
+spec:
+  type: ClusterIP
+  selector:
+    app: openclaw
+  ports:
+    - name: gateway
+      port: 18789
+      targetPort: gateway
+      protocol: TCP
